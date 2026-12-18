@@ -64,6 +64,7 @@ advanced_optimizations/
   dsa/          DeepSeek Sparse Attention (DSA indexer, MISA)
   moe/          Mixture of Experts: sigmoid router, top-k, shared expert
   gdn/          Gated DeltaNet / linear attention
+  attention_residuals/  full tinyGPT with attention over depth + training scripts
 ```
 
 Run the scripts from their own folder (they read `input.txt` by a relative path):
@@ -83,3 +84,32 @@ python3 advanced_optimizations/gdn/gdn.py
 
 Open `advanced_optimizations/gdn/gdn_explained.html` for the illustrated
 prefill/decode walkthrough and the mapping to GigaChat/TensorRT-LLM.
+
+### Attention Residuals
+
+[`attention_residuals/`](advanced_optimizations/attention_residuals/README.md)
+contains a complete character-level tinyGPT with **Full Attention Residuals**.
+Each attention/FFN input and the final LM-head input selects a weighted mixture
+of the embedding and earlier branch outputs. A learned query scores RMS-normalized
+keys; softmax runs over depth independently for every token. Ordinary causal
+self-attention remains in the model. Block AttnRes is described but not implemented.
+
+Train on the included Shakespeare data using one GPU, then generate:
+
+```bash
+CUDA_VISIBLE_DEVICES=0 python3 advanced_optimizations/attention_residuals/train.py \
+  --dtype bf16 --out-dir advanced_optimizations/attention_residuals/runs/shakespeare
+CUDA_VISIBLE_DEVICES=0 python3 advanced_optimizations/attention_residuals/generate.py \
+  advanced_optimizations/attention_residuals/runs/shakespeare/checkpoint.pt \
+  --dtype bf16 --tokens 1000
+```
+
+The folder README explains tensor shapes, token-specific selection, memory costs,
+CPU smoke checks and checkpoint contents. The model comments focus on AttnRes.
+
+Use `--residual-mode standard` with the same training script for a conventional
+residual baseline. A [matched one-B200 comparison](advanced_optimizations/attention_residuals/README.md#сравнение-с-обычными-residuals-на-той-же-b200)
+includes loss curves, time and memory: at 3000 steps / seed 1337, validation loss
+was 1.4999 for standard residuals versus 1.5078 for Full AttnRes. The naive
+Full AttnRes implementation used 2.61× the training time and 3.96× peak allocated
+memory. Raw metrics and plots are included for review in GitHub.

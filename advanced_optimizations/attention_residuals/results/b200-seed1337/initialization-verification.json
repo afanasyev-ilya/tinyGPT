@@ -1,0 +1,8 @@
+{
+  "seed": 1337,
+  "shared_initial_weights_identical": true,
+  "rng_after_initialization_identical": true,
+  "original_and_current_full_initial_outputs_identical": true,
+  "full_parameters": 10798913,
+  "standard_parameters": 10788929
+}

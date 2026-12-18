@@ -1,0 +1,13 @@
+{
+  "full_original_run": {
+    "model.py": "68b878c78865e3750eb3a0b0fb9bf44ec4027f96ffc37c69c028bf0bf8499ad1",
+    "train.py": "a234210eb45c6d70b0dd1157491e8ebf616f7692b5d8999b1e412b6361897673",
+    "generate.py": "27c0faa4f8b8d77f2a5abffa881a7bbd460e8be7c0c6d953fcfd1c63c2e245f9",
+    "test_attention_residuals.py": "b168b88212ff42be9d3d25757258a675e1c7f0337fc9b7dcc6a0deadbda4cf3f"
+  },
+  "standard_run": {
+    "model.py": "e94c4b428f4e957ec5845a17ad55fc500a0d67bc2bf783c55faee2b4dbc2d3cd",
+    "train.py": "a5c37eacc7e0dc3423de87e9b111d4ddfc42c4aae3fac0aa444b8c2023dcfb35",
+    "test_attention_residuals.py": "56211f1393970bb373dfebf92a7fe0130776dd2b24a2c4788ac6a38f3ab0016e"
+  }
+}

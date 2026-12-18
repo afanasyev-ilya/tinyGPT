@@ -1549,6 +1549,44 @@ print(x + branch)
 tensor([1.100000, 2.200000])
 ```
 
+## 17 Attention Residuals: attention по глубине
+
+В [`mha/mha_ff_head_mix_plus_layernorm.py`](mha/mha_ff_head_mix_plus_layernorm.py)
+каждый блок выполняет `x = x + attention(LN(x))`, затем
+`x = x + FFN(LN(x))`. После трёх блоков residual-поток можно раскрыть как
+`e + a1 + f1 + a2 + f2 + a3 + f3`: прямые вклады складываются с весом 1.
+
+**Full Attention Residuals** заменяет эту фиксированную сумму выбором источников
+перед каждым attention, FFN и перед финальной нормировкой / LM head:
+
+```python
+V = torch.stack(history)           # (L,B,T,C): [e,a1,f1,...]
+K = rmsnorm(V)                     # нормируем только keys вдоль C
+scores = K @ learned_query         # (L,B,T), свой query (C,) у получателя
+weights = scores.softmax(dim=0)    # по глубине L, отдельно для каждого (b,t)
+x = (weights[..., None] * V).sum(0)
+```
+
+`history` содержит непосредственные выходы ветвей, без residual-сумм и без
+`detach`. Один query общий для токенов конкретного получателя, но keys каждого
+токена различны, поэтому различаются и веса. AttnRes не смешивает token-позиции:
+обычный causal self-attention остаётся внутри вычислительной ветви.
+Нулевой query даёт стартовое среднее `1/L`, а не исходную residual-сумму.
+
+В [`attention_residuals/`](attention_residuals/README.md) находятся полная
+tinyGPT, скрипты обучения на Shakespeare и генерации, численные примеры,
+проверки причинности и градиентов. Комментарии в новой модели подробно
+разбирают именно AttnRes. Для наивной реализации работа растёт квадратично
+по числу ветвей; `stack` и autograd требуют больше памяти, чем один residual
+tensor. Block AttnRes сокращает историю группировкой, но здесь не реализован.
+
+Там же есть обычный residual baseline (`--residual-mode standard`) и
+[сравнение на одной B200](attention_residuals/README.md#сравнение-с-обычными-residuals-на-той-же-b200)
+с одинаковыми настройками и seed 1337: loss curves, время, peak memory и raw metrics.
+
+Источники: [Attention Residuals](https://arxiv.org/abs/2603.15031),
+[MoonshotAI](https://github.com/MoonshotAI/Attention-Residuals).
+
 <a name="precision"></a>
 
 ## Приложение A Hadamard и FP8
