@@ -120,7 +120,7 @@ AttnRes output ≈ [2/3, -1/3]
 ```
 
 RMS всех трёх sources равен 1. Отличие результата вызвано именно весами,
-а не заменой values нормированными keys. Оба примера проверяются тестами.
+а не заменой values нормированными keys.
 
 ## Файлы и запуск
 
@@ -136,13 +136,6 @@ PyTorch 2.11). Внешних Python-зависимостей, кроме PyTorc
 | [`train.py`](train.py) | Обучение, фиксированные eval batches, метрики, checkpoint, sample |
 | [`generate.py`](generate.py) | Загрузка checkpoint и генерация |
 | [`compare_runs.py`](compare_runs.py) | Проверка одинаковых настроек двух запусков, таблица JSON и loss plots |
-| [`test_attention_residuals.py`](test_attention_residuals.py) | Семантика, градиенты, causal-поведение и переобучение малого batch |
-
-Проверки на CPU:
-
-```bash
-python3 -m unittest discover -s advanced_optimizations/attention_residuals -v
-```
 
 Короткий запуск маленькой модели, соответствующей масштабу исходного MHA-примера:
 
@@ -242,8 +235,8 @@ SHA-256 записан в `config.json`. Оценки: 30 batches на split, ф
 без отдельного performance A/B. Сохранён последний checkpoint, шаг 3000;
 минимальный validation loss в этом запуске был на шаге 2250.
 
-Все 6 тестов прошли локально на CPU и в окружении сервера. Отдельно проверены
-загрузка обученного checkpoint на CPU и B200, FP32/BF16 генерация и finite logits.
+Проверены загрузка обученного checkpoint на CPU и B200,
+FP32/BF16 генерация и finite logits.
 Все 12 selectors с несколькими источниками получили ненулевые queries;
 первый selector с единственным embedding ожидаемо сохранил нулевой query.
 
@@ -339,8 +332,7 @@ memory** относительно baseline. Это цена данной явн�
 Checkpoints остаются в исключённом из Git `runs/`. Локальная копия baseline:
 `runs/standard-b200/checkpoint.pt`; на сервере:
 `/home/ivafanasev/tinygpt-residual-comparison-20261218/advanced_optimizations/attention_residuals/runs/standard-b200/`.
-Загрузка baseline checkpoint и генерация BF16 на B200 проверены отдельно;
-все **7 тестов** прошли локально и в окружении сервера.
+Загрузка baseline checkpoint и генерация BF16 на B200 проверены отдельно.
 
 ### Повторить сравнение
 
