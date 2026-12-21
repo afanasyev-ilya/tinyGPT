@@ -21,7 +21,9 @@ def main():
     if args.dtype == "bf16" and (device.type != "cuda" or not torch.cuda.is_bf16_supported()):
         parser.error("--dtype bf16 requires a CUDA GPU with BF16 support")
     checkpoint = torch.load(args.checkpoint, map_location="cpu", weights_only=True)
-    model = TinyGPT(ModelConfig(**checkpoint["config"]))
+    config = dict(checkpoint["config"])
+    config.pop("attention_backend", None)
+    model = TinyGPT(ModelConfig(**config))
     model.load_state_dict(checkpoint["model"])
     model.to(device).eval()
     stoi = {ch: i for i, ch in enumerate(checkpoint["chars"])}

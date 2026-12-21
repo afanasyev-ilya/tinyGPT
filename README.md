@@ -113,3 +113,5 @@ includes loss curves, time and memory: at 3000 steps / seed 1337, validation los
 was 1.4999 for standard residuals versus 1.5078 for Full AttnRes. The naive
 Full AttnRes implementation used 2.61× the training time and 3.96× peak allocated
 memory. Raw metrics and plots are included for review in GitHub.
+These measurements used the earlier SDPA version; the current teaching model
+spells out causal self-attention with QK, masking, softmax and weighted sum.

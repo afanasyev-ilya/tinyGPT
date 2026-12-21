@@ -66,7 +66,6 @@ def main():
     parser.add_argument("--learning-rate", type=float, default=3e-4)
     parser.add_argument("--weight-decay", type=float, default=0.01)
     parser.add_argument("--grad-clip", type=float, default=1.0)
-    parser.add_argument("--attention-backend", choices=("manual", "sdpa"), default="sdpa")
     parser.add_argument("--sample-tokens", type=int, default=1000)
     parser.add_argument("--seed", type=int, default=1337)
     args = parser.parse_args()
@@ -91,8 +90,11 @@ def main():
     splits = {"train": data[:boundary], "val": data[boundary:]}
     if min(map(len, splits.values())) <= args.block_size:
         parser.error("Each 90/10 data split must be longer than block-size")
-    config = ModelConfig(len(chars), args.block_size, args.n_embd, args.n_heads,
-                         args.n_layers, args.dropout, args.attention_backend, args.residual_mode)
+    config = ModelConfig(
+        vocab_size=len(chars), block_size=args.block_size, n_embd=args.n_embd,
+        n_heads=args.n_heads, n_layers=args.n_layers, dropout=args.dropout,
+        residual_mode=args.residual_mode,
+    )
     model = TinyGPT(config).to(args.device)
     optimizer = torch.optim.AdamW(model.parameters(), lr=args.learning_rate,
                                   weight_decay=args.weight_decay)

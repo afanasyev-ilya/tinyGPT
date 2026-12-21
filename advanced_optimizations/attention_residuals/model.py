@@ -13,7 +13,6 @@ class ModelConfig:
     n_heads: int = 6
     n_layers: int = 6
     dropout: float = 0.2
-    attention_backend: str = "sdpa"
     residual_mode: str = "full"
 
     def __post_init__(self):
@@ -23,8 +22,6 @@ class ModelConfig:
             raise ValueError("n_embd must be divisible by n_heads")
         if not 0 <= self.dropout < 1:
             raise ValueError("dropout must be in [0, 1)")
-        if self.attention_backend not in ("manual", "sdpa"):
-            raise ValueError("attention_backend must be manual or sdpa")
         if self.residual_mode not in ("full", "standard"):
             raise ValueError("residual_mode must be full or standard")
 
@@ -49,38 +46,92 @@ class AttnRes(nn.Module):
         if not history:
             raise ValueError("AttnRes needs at least the embedding source")
 
-        # history = [e, a1, f1, a2, f2, ...], каждый tensor: (B,T,C).
-        # Здесь лежат ВЫХОДЫ ВЕТВЕЙ. Ни x+a, ни уже смешанный AttnRes output
-        # сюда не добавляются: иначе старые вклады многократно дублировались бы.
-        # Ничего не detach(): loss должен обучать и selector, и все источники.
-        values = torch.stack(history, dim=0)  # (L,B,T,C)
+        # Один сквозной пример: перед вторым attention есть [e, a1, f1].
+        # Для ОДНОГО токена возьмём e=[2,2], a1=[1,-1], f1=[-1,1]
+        # и уже обученный query=[0,-ln(2)]. У остальных токенов свои векторы,
+        # но операции те же. Числа ниже округлены; для ручного счёта считаем
+        # scale RMSNorm равным 1 и пренебрегаем маленьким epsilon.
+        # В начале обучения query нулевой; ненулевой выбран для примера.
+        # В history лежат ВЫХОДЫ ВЕТВЕЙ, без накопленных x+a и без detach().
 
-        # Для примера перед третьим attention: L=5, B=32, T=8, C=32.
-        # values[:,0,3,:] — пять векторов одного токена, shape (5,32).
-        # AttnRes смешивает только эти пять векторов, никогда соседние токены.
-        # Отключаем autocast именно здесь: RMS, scores и softmax считаются
-        # в FP32 даже при BF16 GEMM в остальной модели. Это учебный, наивный
-        # вариант с явными stack/keys/weighted values, без fused kernels.
+        # stack добавляет ось источников: для нашего токена получаем матрицу
+        # V = [[2,2], [1,-1], [-1,1]]. Строки идут в порядке history.
+        # В полном tensor это ось 0; batch, токены и признаки сохраняются.
+        values = torch.stack(history, dim=0)
+
+        # Autocast — автоматический выбор точности для отдельных операций.
+        # train.py с --dtype bf16 включает внешний torch.autocast: например,
+        # matmul может получить FP32 tensors, но посчитать результат в BF16.
+        # Здесь локально отключаем этот выбор, чтобы scores и их нормировка
+        # считались в FP32. Одного .float() для входов matmul под включённым
+        # autocast недостаточно: он может снова выбрать BF16 для операции.
+        # Это выбранная политика точности, а не требование формулы AttnRes
+        # и не доказательство, что BF16 здесь приводит к ошибкам обучения.
+        # При обычном FP32-запуске внешнего autocast и так нет.
         with torch.autocast(device_type=values.device.type, enabled=False):
-            keys = self.norm(values.float())  # (L,B,T,C)
-            scores = keys @ self.query.float()  # (L,B,T)
-            # scores[l,b,t] = sum_c keys[l,b,t,c] * query[c].
-            # Здесь нет деления на sqrt(C): это формула AttnRes с learned Q.
-            # При Q=0 scores=0, и веса всех L источников равны 1/L.
-            # Начинаем со среднего, а не суммы. После pre-norm их масштабы
-            # близки по эффекту, но epsilon не позволяет обещать тождество.
-            weights = F.softmax(scores, dim=0)
-            # dim=0 — глубина L! По B/T softmax не идёт. Маска будущих
-            # токенов тут не нужна: history уже содержит только прошлые ветви,
-            # а чтения других token-позиций в этой операции вообще нет.
-            out = (weights.unsqueeze(-1) * values.float()).sum(dim=0)
+            # .float() переводит элементы в FP32. Если они уже FP32,
+            # преобразование ничего не меняет. В примере числа всё те же:
+            # [[2,2], [1,-1], [-1,1]], теперь явно нужной точности.
+            values_fp32 = values.float()
 
-        # out[b,t,:] = sum_l weights[l,b,t] * values[l,b,t,:].
-        # Например, Q=[1,0], keys для токена A: [[1,1],[-1,1]],
-        # для токена B: [[-1,1],[1,1]]. Одинаковый Q даёт соответственно
-        # веса [0.881,0.119] и [0.119,0.881]: выбор зависит от token content.
+            # RMSNorm работает отдельно с каждой строкой вдоль признаков.
+            # Для [2,2]: RMS=sqrt((2²+2²)/2)=2, key=[2,2]/2=[1,1].
+            # Для [1,-1] и [-1,1] RMS=1, поэтому они не меняются.
+            # K = [[1,1], [1,-1], [-1,1]]. Исходный V остаётся прежним!
+            keys = self.norm(values_fp32)
+
+            # @ с вектором query — dot product каждой строки K с этим Q.
+            # [1,1]·[0,-ln2]  = -ln2
+            # [1,-1]·[0,-ln2] = +ln2
+            # [-1,1]·[0,-ln2] = -ln2
+            # scores = [-0.6931, +0.6931, -0.6931]. Деления на sqrt(C) нет.
+            scores = keys @ self.query.float()
+
+            # ВОТ КОЭФФИЦИЕНТЫ ПЕРЕД ИСТОЧНИКАМИ из README: alpha_e,
+            # alpha_a1, alpha_f1. Softmax = exp(score) / sum(exp(scores)).
+            # exp(scores) = [1/2, 2, 1/2], сумма = 3;
+            # weights = [1/6, 4/6, 1/6]. Они неотрицательны и в сумме дают 1.
+            # dim=0 означает нормировку ПО ИСТОЧНИКАМ, отдельно для токена.
+            # При нулевом query все scores=0, поэтому weights=[1/3,1/3,1/3].
+            # Коэффициенты вычисляются заново из history при каждом вызове;
+            # Обучаются query и scale RMSNorm; weights — результат вычислений.
+            weights = F.softmax(scores, dim=0)
+
+            # unsqueeze(-1) добавляет последнюю ось, не меняя сами числа:
+            # [1/6,4/6,1/6] -> [[1/6],[4/6],[1/6]].
+            # Broadcasting затем применит один коэффициент ко всем признакам
+            # соответствующего source-вектора: alpha_e ко всему e и т.д.
+            expanded_weights = weights.unsqueeze(-1)
+
+            # ВОТ ПРИМЕНЕНИЕ КОЭФФИЦИЕНТОВ к исходным V, а не к keys:
+            # (1/6)*[2,2]   = [ 1/3,  1/3]
+            # (4/6)*[1,-1]  = [ 2/3, -2/3]
+            # (1/6)*[-1,1]  = [-1/6,  1/6]
+            weighted_values = expanded_weights * values_fp32
+
+            # sum(dim=0) складывает строки источников, сохраняя признаки:
+            # out = [1/3+2/3-1/6, 1/3-2/3+1/6] = [5/6,-1/6].
+            # Это и есть alpha_e*e + alpha_a1*a1 + alpha_f1*f1.
+            # Здесь нет чтения других токенов: каждый смешивает свою историю.
+            out = weighted_values.sum(dim=0)
+
+        # out уже готов для следующего attention/FFN. .to(values.dtype)
+        # возвращает исходный тип: FP32 -> BF16, если values был BF16;
+        # при values.dtype=FP32 остаётся FP32. Возможное округление меняет
+        # точность представления [5/6,-1/6], но не роль этого вектора.
+        # В нашем BF16 autocast-обучении embedding остаётся FP32, stack
+        # повышает смешанные sources до FP32, поэтому здесь обычно уже FP32.
         out = out.to(values.dtype)
-        return (out, weights) if return_weights else out
+
+        # Обычные вызовы в Block.forward и TinyGPT.forward получают ТОЛЬКО
+        # out: все коэффициенты уже применены в weighted_values выше.
+        # return_weights=True нужен лишь для просмотра самих коэффициентов:
+        #   mixed_x, coefficients = self.attn_res(history, return_weights=True)
+        #   coefficients[:, b, t] — alpha для каждого источника токена (b,t).
+        # Например, в нашем расчёте mixed_x=[5/6,-1/6], coefficients=[1/6,4/6,1/6].
+        if return_weights:
+            return out, weights
+        return out
 
 
 class MultiHeadAttention(nn.Module):
@@ -88,7 +139,6 @@ class MultiHeadAttention(nn.Module):
         super().__init__()
         self.n_heads = config.n_heads
         self.head_size = config.n_embd // config.n_heads
-        self.backend = config.attention_backend
         self.dropout = config.dropout
         self.key = nn.Linear(config.n_embd, config.n_embd, bias=False)
         self.query = nn.Linear(config.n_embd, config.n_embd, bias=False)
@@ -100,17 +150,11 @@ class MultiHeadAttention(nn.Module):
         B, T, C = x.shape
         q, k, v = [proj(x).view(B, T, self.n_heads, self.head_size).transpose(1, 2)
                    for proj in (self.query, self.key, self.value)]
-        if self.backend == "sdpa":
-            out = F.scaled_dot_product_attention(
-                q, k, v, is_causal=True,
-                dropout_p=self.dropout if self.training else 0.0,
-            )
-        else:
-            scores = q @ k.transpose(-2, -1) * self.head_size ** -0.5
-            causal = torch.ones(T, T, device=x.device, dtype=torch.bool).tril()
-            weights = scores.masked_fill(~causal, float("-inf")).softmax(dim=-1)
-            weights = F.dropout(weights, p=self.dropout, training=self.training)
-            out = weights @ v
+        scores = q @ k.transpose(-2, -1) * self.head_size ** -0.5
+        causal = torch.ones(T, T, device=x.device, dtype=torch.bool).tril()
+        weights = scores.masked_fill(~causal, float("-inf")).softmax(dim=-1)
+        weights = F.dropout(weights, p=self.dropout, training=self.training)
+        out = weights @ v
         out = out.transpose(1, 2).contiguous().view(B, T, C)
         return self.out_dropout(self.proj(out))
 
@@ -145,6 +189,11 @@ class Block(nn.Module):
     def forward(self, history):
         # Было: x = x + self.sa(self.ln1(x)). Теперь AttnRes сам собирает
         # вход из всей доступной истории; старый residual add исчезает.
+        # Например, во втором блоке внутри attn_res вычисляются weights
+        # [alpha_e,alpha_a1,alpha_f1], и сразу получается взвешенная сумма:
+        # x = alpha_e*e + alpha_a1*a1 + alpha_f1*f1.
+        # Именно out из AttnRes становится этим x. Повторно умножать его
+        # на коэффициенты здесь не нужно: они УЖЕ применены внутри AttnRes.
         x = self.attn_res(history)
         a = self.sa(self.ln1(x))
         # Только здесь смешиваются token-позиции, через causal self-attention.
@@ -154,6 +203,8 @@ class Block(nn.Module):
         # FFN видит и только что вычисленный a. Например, в первом блоке
         # attention читает [e], а FFN читает [e,a1]. Во втором блоке
         # attention читает [e,a1,f1], FFN — [e,a1,f1,a2].
+        # У ffn_res другой query: для него получатся свои коэффициенты beta,
+        # и x = beta_e*e + beta_a1*a1 + beta_f1*f1 + beta_a2*a2.
         x = self.ffn_res(history)
         f = self.ffwd(self.ln2(x))
         history.append(f)
@@ -203,6 +254,9 @@ class TinyGPT(nn.Module):
             history = [e]
             for block in self.blocks:
                 history = block(history)
+            # Ещё один собственный набор коэффициентов применяется внутри
+            # final_res ко всем источникам, включая последний FFN output.
+            # Его out становится x для финальных LayerNorm и LM head ниже.
             x = self.final_res(history)
         else:
             x = e

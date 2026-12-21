@@ -7,7 +7,7 @@ import shutil
 MATCHED_ARGS = (
     "seed", "dtype", "iters", "eval_interval", "eval_iters", "batch_size",
     "block_size", "n_embd", "n_heads", "n_layers", "dropout", "learning_rate",
-    "weight_decay", "grad_clip", "attention_backend", "sample_tokens",
+    "weight_decay", "grad_clip", "sample_tokens",
 )
 
 
@@ -66,6 +66,9 @@ def main():
     for key in ("data_sha256", "torch_version", "gpu", "cuda_visible_devices"):
         if full_meta[key] != standard_meta[key]:
             raise ValueError(f"Unmatched environment/data: {key}")
+    attention_backend = full_meta["config"].get("attention_backend", "manual")
+    if attention_backend != standard_meta["config"].get("attention_backend", "manual"):
+        raise ValueError("Cannot compare historical SDPA and current manual attention runs")
     if full_meta["config"].get("residual_mode", "full") != "full":
         raise ValueError("--full-run is not a Full AttnRes run")
     if standard_meta["config"]["residual_mode"] != "standard":
@@ -75,7 +78,8 @@ def main():
     args.out_dir.mkdir(parents=True, exist_ok=True)
     comparison = {"matched_args": {key: full_meta["args"][key] for key in MATCHED_ARGS},
                   "data_sha256": full_meta["data_sha256"], "torch_version": full_meta["torch_version"],
-                  "gpu": full_meta["gpu"], "cuda_visible_devices": full_meta["cuda_visible_devices"]}
+                  "gpu": full_meta["gpu"], "cuda_visible_devices": full_meta["cuda_visible_devices"],
+                  "attention_backend": attention_backend}
     for name, folder, metadata, rows in (("full", args.full_run, full_meta, full_rows),
                                           ("standard", args.standard_run, standard_meta, standard_rows)):
         last = rows[-1]
@@ -94,7 +98,8 @@ def main():
     comparison["full_vs_standard"] = {
         "final_val_loss_delta": full["final_val_loss"] - standard["final_val_loss"],
         "training_time_ratio": full["training_seconds"] / standard["training_seconds"],
-        "peak_allocated_ratio": full["peak_allocated_mib"] / standard["peak_allocated_mib"],
+        "peak_allocated_ratio": full["peak_allocated_mib"] / standard["peak_allocated_mib"]
+        if standard["peak_allocated_mib"] else None,
     }
     (args.out_dir / "comparison.json").write_text(json.dumps(comparison, indent=2) + "\n")
     if args.plot:
