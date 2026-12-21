@@ -1587,6 +1587,27 @@ tensor. Block AttnRes сокращает историю группировкой
 Источники: [Attention Residuals](https://arxiv.org/abs/2603.15031),
 [MoonshotAI](https://github.com/MoonshotAI/Attention-Residuals).
 
+## 18 Engram и память для N-грамм
+
+В [учебном tinyGPT с Engram](engram/README.md) перед вторым Transformer-блоком
+к обычному residual прибавляется результат чтения памяти. На последней
+`e` в `in the` и `of the` совпадают суффиксы `he`, `the` и ` the`.
+Для каждого из них две хеш-функции выбирают строки обучаемых таблиц.
+Адреса известны сразу по token ID. Вход второго блока уже учитывает
+разные начала строк, поэтому коэффициент при прочитанном векторе может
+различаться.
+
+```python
+memory = engram.lookup(engram.addresses(idx))  # (B,T,96)
+gate = engram.gate(x, memory)                  # (B,T,1)
+u = gate * engram.value(memory)                # (B,T,C)
+x = x + (u + silu(causal_conv(rmsnorm(u))))
+```
+
+[`demo.py`](engram/demo.py) показывает номера строк, gate, первую координату
+value и её изменение после свёртки. [Модель](engram/model.py) использует
+один residual stream и формулу gate из [статьи Engram](https://arxiv.org/abs/2601.07372).
+
 <a name="precision"></a>
 
 ## Приложение A Hadamard и FP8

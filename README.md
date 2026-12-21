@@ -65,6 +65,7 @@ advanced_optimizations/
   moe/          Mixture of Experts: sigmoid router, top-k, shared expert
   gdn/          Gated DeltaNet / linear attention
   attention_residuals/  full tinyGPT with attention over depth + training scripts
+  engram/       character n-gram memory, contextual gate and causal convolution
 ```
 
 Run the scripts from their own folder (they read `input.txt` by a relative path):
@@ -115,3 +116,18 @@ Full AttnRes implementation used 2.61× the training time and 3.96× peak alloca
 memory. Raw metrics and plots are included for review in GitHub.
 These measurements used the earlier SDPA version; the current teaching model
 spells out causal self-attention with QK, masking, softmax and weighted sum.
+
+### Engram
+
+[`engram/`](advanced_optimizations/engram/README.md) adds a learned memory
+branch before the second Transformer block. Try the demo without training.
+The last character in `in the` and `of the` retrieves the same six rows for
+`he`, `the` and ` the`. The preceding attention block lets the gate depend
+on the rest of the prefix.
+
+```bash
+python3 advanced_optimizations/engram/demo.py
+```
+
+The walkthrough includes Shakespeare training, checkpoint generation,
+and a comparison with the same tinyGPT backbone using standard residuals.
