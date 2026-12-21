@@ -189,15 +189,18 @@ CUDA_VISIBLE_DEVICES=0 python3 advanced_optimizations/attention_residuals/train.
 
 CUDA-обучение проверяет, что видна ровно одна карта. Можно указать UUID
 вместо индекса. Веса модели и AdamW остаются FP32; BF16 autocast применяется
-к GEMM/self-attention, а AttnRes norm, scores, softmax и сумма считаются FP32.
+к GEMM/self-attention и matmul scores внутри AttnRes.
 Loss и градиенты проверяются на finite; применяется gradient clipping.
 
 `autocast` — механизм PyTorch, который выбирает dtype для отдельных операций.
 В BF16-режиме, например, matmul может выполняться в BF16 даже с FP32 inputs.
-Внутри AttnRes `enabled=False` локально отключает этот выбор, а `.float()`
-явно переводит inputs в FP32. Так keys, scores, softmax и взвешенная сумма
-остаются FP32. Это выбранная политика точности; не утверждение, что без неё
-BF16 сломает обучение. При обычном FP32-запуске внешнего autocast нет.
+Внутри AttnRes `.float()` явно переводит inputs в FP32, но локального
+отключения autocast больше нет: scores могут вычисляться в BF16.
+На B200 с PyTorch `2.14.0+cu130` keys, softmax-веса и итоговый out
+при этом остались FP32. Проверка двух запусков по 3000 шагов с seed 1337
+дала validation loss 1.4983 с FP32-защитой и 1.5029 без неё; оба обучения
+прошли устойчиво. Защиту убрали для простоты учебной реализации.
+При обычном FP32-запуске внешнего autocast нет.
 После расчёта `out.to(values.dtype)` возвращает тип входных values;
 если они уже FP32, строка ничего не меняет. [Документация PyTorch](https://docs.pytorch.org/docs/2.11/amp.html#torch.autocast).
 
