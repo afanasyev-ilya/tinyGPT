@@ -63,6 +63,7 @@ advanced_optimizations/
   mha/          bigram, single-head and MHA + FFN + LayerNorm variants
   dsa/          DeepSeek Sparse Attention (DSA indexer, MISA)
   moe/          Mixture of Experts: sigmoid router, top-k, shared expert
+  latent_moe/   LatentMoE with a full-width router and shared expert
   gdn/          Gated DeltaNet / linear attention
   attention_residuals/  full tinyGPT with attention over depth + training scripts
   engram/       character n-gram memory, contextual gate and causal convolution
@@ -131,3 +132,21 @@ python3 advanced_optimizations/engram/demo.py
 
 The walkthrough includes Shakespeare training, checkpoint generation,
 and a comparison with the same tinyGPT backbone using standard residuals.
+
+### LatentMoE
+
+[`latent_moe/`](advanced_optimizations/latent_moe/README.md) starts from
+the existing MoE. Each token is projected down once, processed by the selected
+experts, and projected back after their outputs are combined. The router
+and shared expert still see the full token.
+
+```bash
+python3 advanced_optimizations/latent_moe/toy.py --mix
+python3 advanced_optimizations/latent_moe/toy.py
+python3 advanced_optimizations/latent_moe/demo.py --prompt "ROMEO:"
+```
+
+The `--mix` example follows the matrices in the walkthrough. Without the flag,
+two different tokens produce identical latent vectors and take different
+routes. The walkthrough compares standard MoE, LatentMoE and a variant with
+twice as many experts on Shakespeare.
